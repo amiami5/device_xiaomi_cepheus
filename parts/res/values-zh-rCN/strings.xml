@@ -15,16 +15,7 @@
      limitations under the License.
 -->
 <resources>
-    <!-- Pick-up to wake gesture-->
-    <string name="wake_gesture_title">抬手唤醒</string>
-    <string name="wake_gesture_summary">抬手直接唤醒屏幕不使用息屏显示</string>
-
-    <!-- Device specific settings -->
-    <string name="device_settings_app_name">高级设置</string>
-
-    <!-- Ambient display settings -->
-    <string name="ambient_display_title">环境显示</string>
-
+    
     <!-- Clear Speaker -->
     <string name="clear_speaker_title">清理扬声器</string>
     <string name="clear_speaker_summary">播放一段约30秒的音频来清理扬声器</string>
