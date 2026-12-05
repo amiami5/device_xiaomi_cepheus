@@ -36,6 +36,11 @@ debug.sf.earlyGl.app.duration=21000000
 # IMS
 ro.telephony.block_binder_thread_on_incoming_calls=false
 
+# Logd
+persist.logd.logpersistd=logcatd
+persist.logd.logpersistd.buffer=all
+persist.logd.logpersistd.size=32
+
 # LMKD
 ro.lmk.low_ram=false
 
