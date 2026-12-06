@@ -80,6 +80,7 @@ PRODUCT_PRODUCT_PROPERTIES += \
 
 PRODUCT_SYSTEM_PROPERTIES += \
     persist.vendor.camera.privapp.list=com.android.camera \
-    persist.sys.cam.skip_detach_image=true
+    persist.sys.cam.skip_detach_image=true \
+    ro.miui.region=US
 
 endif
