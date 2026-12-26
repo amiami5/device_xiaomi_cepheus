@@ -114,9 +114,11 @@ BiometricsFingerprint::BiometricsFingerprint() : mClientCallback(nullptr), mDevi
                 continue;
             }
 
-            mDevice->extCmd(mDevice, COMMAND_NIT, readBool(fd) ? PARAM_NIT_FOD : PARAM_NIT_NONE);
-
-            set(FOD_STATUS_PATH, readBool(fd) ? FOD_STATUS_ON : FOD_STATUS_OFF);
+            bool fodUi = readBool(fd);
+            mDevice->extCmd(mDevice, COMMAND_NIT, fodUi ? PARAM_NIT_FOD : PARAM_NIT_NONE);
+            if (fodUi) {
+                set(FOD_STATUS_PATH, FOD_STATUS_ON);
+            }
         }
     }).detach();
 }
@@ -407,6 +409,17 @@ void BiometricsFingerprint::notify(const fingerprint_msg_t* msg) {
             } else if (static_cast<int32_t>(result) == 0 || static_cast<int32_t>(result) == 3 || vendorCode == 44 || vendorCode == 25) {
                 set(DIMLAYER_HBM_PATH, DIMLAYER_HBM_OFF);
                 set(FOD_STATUS_PATH, FOD_STATUS_OFF);
+            }
+            if (result == FingerprintAcquiredInfo::ACQUIRED_VENDOR) {
+                if (vendorCode == 25) {
+                    // GF_ERROR_DUPLICATE_AREA -> FINGERPRINT_ACQUIRED_IMMOBILE (9)
+                    result = static_cast<FingerprintAcquiredInfo>(9);
+                    vendorCode = 0;
+                } else if (vendorCode == 44) {
+                    // GF_ERROR_DUPLICATE_FINGER -> ACQUIRED_INSUFFICIENT
+                    result = FingerprintAcquiredInfo::ACQUIRED_INSUFFICIENT;
+                    vendorCode = 0;
+                }
             }
             if (result != FingerprintAcquiredInfo::ACQUIRED_VENDOR) {
                 if (!thisPtr->mClientCallback->onAcquired(devId, result, vendorCode).isOk()) {
