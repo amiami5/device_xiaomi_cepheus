@@ -207,6 +207,7 @@ $(call soong_config_set,qtidisplay,target_no_camera_custom_format,true)
 $(call soong_config_set,qtidisplay,target_uses_legacy_buffer_align,true)
 
 # Recovery
+BOARD_USES_FULL_RECOVERY_IMAGE := false
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/rootdir/etc/fstab.qcom
 TARGET_RECOVERY_PIXEL_FORMAT := BGRA_8888
 
