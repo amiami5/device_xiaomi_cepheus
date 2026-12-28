@@ -115,6 +115,7 @@ cepheus_apply_patches() {
         frameworks/opt/telephony \
         packages/apps/AxionParts \
         axion_sdk \
+        system/logging \
         vendor/xiaomi/miuicamera-cepheus; do
         repo="${top}/${rel}"
         [ -e "${repo}/.git" ] || continue

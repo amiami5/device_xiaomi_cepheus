@@ -39,6 +39,13 @@ ro.telephony.block_binder_thread_on_incoming_calls=false
 # LMKD
 ro.lmk.low_ram=false
 
+# Logcat buffer size (retain fingerprint / system / kernel debug logs)
+persist.logd.size.main=128M
+persist.logd.size.system=32M
+persist.logd.size.kernel=32M
+persist.logd.size.events=8M
+persist.logd.size.crash=4M
+
 # Media
 media.aac_51_output_enabled=true
 media.stagefright.enable-aac=true

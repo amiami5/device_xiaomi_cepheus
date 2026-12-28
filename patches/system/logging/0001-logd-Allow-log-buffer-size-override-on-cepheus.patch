@@ -1,0 +1,16 @@
+diff --git a/logd/LogSize.cpp b/logd/LogSize.cpp
+index 1a9ffa84..ca6959a6 100644
+--- a/logd/LogSize.cpp
++++ b/logd/LogSize.cpp
+@@ -65,8 +65,9 @@ static std::optional<size_t> GetBufferSizePropertyOverride(log_id_t log_id) {
+ /* This method should only be used for debuggable devices. */
+ static bool isAllowedToOverrideBufferSize() {
+     const auto hwType = android::base::GetProperty("ro.hardware.type", "");
+-    /* Allow automotive and desktop devices to optionally override the default. */
+-    return (hwType == "automotive" || hwType == "desktop");
++    const auto device = android::base::GetProperty("ro.product.device", "");
++    /* Allow automotive, desktop, and cepheus devices to optionally override the default. */
++    return (hwType == "automotive" || hwType == "desktop" || device == "cepheus");
+ }
+ 
+ size_t GetBufferSizeFromProperties(log_id_t log_id) {

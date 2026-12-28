@@ -27,6 +27,8 @@
 #include <poll.h>
 #include <unistd.h>
 
+#include <cerrno>
+#include <cstring>
 #include <fstream>
 #include <thread>
 
@@ -48,8 +50,21 @@ namespace {
 
 template <typename T>
 static void set(const std::string& path, const T& value) {
+    errno = 0;
     std::ofstream file(path);
+    if (!file.is_open()) {
+        ALOGW("sysfs write failed (open): %s = %s (errno=%d: %s)",
+              path.c_str(), std::to_string(value).c_str(), errno, strerror(errno));
+        return;
+    }
     file << value;
+    file.flush();
+    if (file.fail()) {
+        ALOGW("sysfs write failed (write): %s = %s (errno=%d: %s)",
+              path.c_str(), std::to_string(value).c_str(), errno, strerror(errno));
+    } else {
+        ALOGD("sysfs write ok: %s = %s", path.c_str(), std::to_string(value).c_str());
+    }
 }
 
 static bool readBool(int fd) {
@@ -97,9 +112,10 @@ BiometricsFingerprint::BiometricsFingerprint() : mClientCallback(nullptr), mDevi
     std::thread([this]() {
         int fd = open(FOD_UI_PATH, O_RDONLY);
         if (fd < 0) {
-            ALOGE("failed to open fd, err: %d", fd);
+            ALOGE("failed to open %s, err: %d (%s)", FOD_UI_PATH, errno, strerror(errno));
             return;
         }
+        ALOGI("fod_ui poll thread started: path=%s initial=%d", FOD_UI_PATH, readBool(fd) ? 1 : 0);
 
         struct pollfd fodUiPoll = {
             .fd = fd,
@@ -110,12 +126,14 @@ BiometricsFingerprint::BiometricsFingerprint() : mClientCallback(nullptr), mDevi
         while (true) {
             int rc = poll(&fodUiPoll, 1, -1);
             if (rc < 0) {
-                ALOGE("failed to poll fd, err: %d", rc);
+                ALOGE("failed to poll fd, err: %d (%s)", errno, strerror(errno));
                 continue;
             }
 
             bool fodUi = readBool(fd);
-            mDevice->extCmd(mDevice, COMMAND_NIT, fodUi ? PARAM_NIT_FOD : PARAM_NIT_NONE);
+            int32_t extRet = mDevice->extCmd(mDevice, COMMAND_NIT, fodUi ? PARAM_NIT_FOD : PARAM_NIT_NONE);
+            ALOGI("fod_ui changed: state=%d revents=0x%x extCmd(NIT,%d)=%d",
+                  fodUi ? 1 : 0, fodUiPoll.revents, fodUi ? PARAM_NIT_FOD : PARAM_NIT_NONE, extRet);
             if (fodUi) {
                 set(FOD_STATUS_PATH, FOD_STATUS_ON);
             }
@@ -240,35 +258,50 @@ Return<uint64_t> BiometricsFingerprint::setNotify(
 }
 
 Return<uint64_t> BiometricsFingerprint::preEnroll() {
-    return mDevice->pre_enroll(mDevice);
+    uint64_t ret = mDevice->pre_enroll(mDevice);
+    ALOGI("preEnroll() -> %" PRIu64, ret);
+    return ret;
 }
 
 Return<RequestStatus> BiometricsFingerprint::enroll(const hidl_array<uint8_t, 69>& hat,
                                                     uint32_t gid, uint32_t timeoutSec) {
     const hw_auth_token_t* authToken = reinterpret_cast<const hw_auth_token_t*>(hat.data());
-    return ErrorFilter(mDevice->enroll(mDevice, authToken, gid, timeoutSec));
+    int32_t rawRet = mDevice->enroll(mDevice, authToken, gid, timeoutSec);
+    ALOGI("enroll(gid=%u, timeoutSec=%u) -> %d", gid, timeoutSec, rawRet);
+    return ErrorFilter(rawRet);
 }
 
 Return<RequestStatus> BiometricsFingerprint::postEnroll() {
-    return ErrorFilter(mDevice->post_enroll(mDevice));
+    int32_t rawRet = mDevice->post_enroll(mDevice);
+    ALOGI("postEnroll() -> %d", rawRet);
+    return ErrorFilter(rawRet);
 }
 
 Return<uint64_t> BiometricsFingerprint::getAuthenticatorId() {
-    return mDevice->get_authenticator_id(mDevice);
+    uint64_t ret = mDevice->get_authenticator_id(mDevice);
+    ALOGD("getAuthenticatorId() -> %" PRIu64, ret);
+    return ret;
 }
 
 Return<RequestStatus> BiometricsFingerprint::cancel() {
+    ALOGI("cancel()");
     set(FOD_STATUS_PATH, FOD_STATUS_OFF);
     set(DIMLAYER_HBM_PATH, DIMLAYER_HBM_OFF);
-    return ErrorFilter(mDevice->cancel(mDevice));
+    int32_t rawRet = mDevice->cancel(mDevice);
+    ALOGI("cancel() -> %d", rawRet);
+    return ErrorFilter(rawRet);
 }
 
 Return<RequestStatus> BiometricsFingerprint::enumerate() {
-    return ErrorFilter(mDevice->enumerate(mDevice));
+    int32_t rawRet = mDevice->enumerate(mDevice);
+    ALOGI("enumerate() -> %d", rawRet);
+    return ErrorFilter(rawRet);
 }
 
 Return<RequestStatus> BiometricsFingerprint::remove(uint32_t gid, uint32_t fid) {
-    return ErrorFilter(mDevice->remove(mDevice, gid, fid));
+    int32_t rawRet = mDevice->remove(mDevice, gid, fid);
+    ALOGI("remove(gid=%u, fid=%u) -> %d", gid, fid, rawRet);
+    return ErrorFilter(rawRet);
 }
 
 Return<RequestStatus> BiometricsFingerprint::setActiveGroup(uint32_t gid,
@@ -284,14 +317,20 @@ Return<RequestStatus> BiometricsFingerprint::setActiveGroup(uint32_t gid,
             static_cast<std::string>(storePath).substr(strlen("/data/system/users/"));
     }
     if (access(mutableStorePath.c_str(), W_OK)) {
+        ALOGE("setActiveGroup(gid=%u, path=%s) access failed: errno=%d (%s)",
+              gid, mutableStorePath.c_str(), errno, strerror(errno));
         return RequestStatus::SYS_EINVAL;
     }
 
-    return ErrorFilter(mDevice->set_active_group(mDevice, gid, mutableStorePath.c_str()));
+    int32_t rawRet = mDevice->set_active_group(mDevice, gid, mutableStorePath.c_str());
+    ALOGI("setActiveGroup(gid=%u, path=%s) -> %d", gid, mutableStorePath.c_str(), rawRet);
+    return ErrorFilter(rawRet);
 }
 
 Return<RequestStatus> BiometricsFingerprint::authenticate(uint64_t operationId, uint32_t gid) {
-    return ErrorFilter(mDevice->authenticate(mDevice, operationId, gid));
+    int32_t rawRet = mDevice->authenticate(mDevice, operationId, gid);
+    ALOGI("authenticate(opId=%" PRIu64 ", gid=%u) -> %d", operationId, gid, rawRet);
+    return ErrorFilter(rawRet);
 }
 
 IBiometricsFingerprint* BiometricsFingerprint::getInstance() {
@@ -392,16 +431,16 @@ void BiometricsFingerprint::notify(const fingerprint_msg_t* msg) {
         case FINGERPRINT_ERROR: {
             int32_t vendorCode = 0;
             FingerprintError result = VendorErrorFilter(msg->data.error, &vendorCode);
-            ALOGD("onError(%d)", result);
+            ALOGI("onError(raw=%d, result=%d, vendorCode=%d)", msg->data.error, result, vendorCode);
             if (!thisPtr->mClientCallback->onError(devId, result, vendorCode).isOk()) {
                 ALOGE("failed to invoke fingerprint onError callback");
             }
         } break;
         case FINGERPRINT_ACQUIRED: {
+            int32_t rawInfo = msg->data.acquired.acquired_info;
             int32_t vendorCode = 0;
-            FingerprintAcquiredInfo result =
-                VendorAcquiredFilter(msg->data.acquired.acquired_info, &vendorCode);
-            ALOGD("onAcquired(result: %d, vendorCode: %d)", result, vendorCode);
+            FingerprintAcquiredInfo result = VendorAcquiredFilter(rawInfo, &vendorCode);
+            ALOGI("onAcquired(raw=%d, result=%d, vendorCode=%d)", rawInfo, result, vendorCode);
             // vendorCode 21 means waiting for fingerprint
             // result 0 means fingerprint detected successfully
             if (vendorCode == 21 || vendorCode == 22 || vendorCode == 23) {
@@ -413,18 +452,23 @@ void BiometricsFingerprint::notify(const fingerprint_msg_t* msg) {
             if (result == FingerprintAcquiredInfo::ACQUIRED_VENDOR) {
                 if (vendorCode == 25) {
                     // GF_ERROR_DUPLICATE_AREA -> FINGERPRINT_ACQUIRED_IMMOBILE (9)
+                    ALOGI("onAcquired remap: vendorCode=25 -> IMMOBILE(9)");
                     result = static_cast<FingerprintAcquiredInfo>(9);
                     vendorCode = 0;
                 } else if (vendorCode == 44) {
                     // GF_ERROR_DUPLICATE_FINGER -> ACQUIRED_INSUFFICIENT
+                    ALOGI("onAcquired remap: vendorCode=44 -> INSUFFICIENT(2)");
                     result = FingerprintAcquiredInfo::ACQUIRED_INSUFFICIENT;
                     vendorCode = 0;
                 }
             }
             if (result != FingerprintAcquiredInfo::ACQUIRED_VENDOR) {
+                ALOGD("onAcquired forward(result=%d, vendorCode=%d)", result, vendorCode);
                 if (!thisPtr->mClientCallback->onAcquired(devId, result, vendorCode).isOk()) {
                     ALOGE("failed to invoke fingerprint onAcquired callback");
                 }
+            } else {
+                ALOGD("onAcquired drop(vendorCode=%d)", vendorCode);
             }
         } break;
         case FINGERPRINT_TEMPLATE_ENROLLING:
@@ -463,6 +507,7 @@ void BiometricsFingerprint::notify(const fingerprint_msg_t* msg) {
                 }
             } else {
                 // Not a recognized fingerprint
+                ALOGI("onAuthenticated(fid=0, gid=%d) [reject]", msg->data.authenticated.finger.gid);
                 if (!thisPtr->mClientCallback
                          ->onAuthenticated(devId, msg->data.authenticated.finger.fid,
                                            msg->data.authenticated.finger.gid, hidl_vec<uint8_t>())
@@ -486,20 +531,24 @@ void BiometricsFingerprint::notify(const fingerprint_msg_t* msg) {
 }
 
 Return<int32_t> BiometricsFingerprint::extCmd(int32_t cmd, int32_t param) {
-    return mDevice->extCmd(mDevice, cmd, param);
+    int32_t ret = mDevice->extCmd(mDevice, cmd, param);
+    ALOGI("extCmd(cmd=%d, param=%d) -> %d", cmd, param, ret);
+    return ret;
 }
 
 Return<bool> BiometricsFingerprint::isUdfps(uint32_t /* sensorId */) {
     return true;
 }
 
-Return<void> BiometricsFingerprint::onFingerDown(uint32_t /* x */, uint32_t /* y */,
-                                                float /* minor */, float /* major */) {
+Return<void> BiometricsFingerprint::onFingerDown(uint32_t x, uint32_t y,
+                                                 float minor, float major) {
+    ALOGI("onFingerDown(x=%u, y=%u, minor=%.1f, major=%.1f)", x, y, minor, major);
     set(DIMLAYER_HBM_PATH, DIMLAYER_HBM_ON);
     return Void();
 }
 
 Return<void> BiometricsFingerprint::onFingerUp() {
+    ALOGI("onFingerUp()");
     set(DIMLAYER_HBM_PATH, DIMLAYER_HBM_OFF);
     return Void();
 }
