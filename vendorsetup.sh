@@ -98,15 +98,18 @@ cepheus_setup_llvm_clang() {
 }
 
 # Apply the patches in patches/<path>/ on top of the shared HAL/framework trees
-# (hardware/qcom-caf/sm8250/*, frameworks/opt/telephony). Every change is
-# guarded by device/config conditions so other devices are unaffected.
-# The patches are applied to the working tree only, so a repo sync can reset
-# them; they are put back the next time envsetup runs.
+# (hardware/qcom-caf/sm8250/*, frameworks/opt/telephony, packages/modules/Nfc, ...).
+# Every change is guarded by device/config conditions (or is a universal bug fix)
+# so other devices are unaffected.
+# Patches are checked against the current working tree via a temporary index so
+# non-overlapping patches from other device trees (e.g. pipa) can coexist safely.
 cepheus_apply_patches() {
-    local top pdir rel repo tmp_index tree f
+    local top pdir rel repo tmp_base tmp_work f i j n k ok
+    local -a patches
     top="$(gettop)"
     pdir="${top}/device/xiaomi/cepheus/patches"
-    tmp_index="$(mktemp)"
+    tmp_base="$(mktemp)"
+    tmp_work="$(mktemp)"
 
     for rel in \
         hardware/qcom-caf/sm8250/display \
@@ -114,6 +117,7 @@ cepheus_apply_patches() {
         hardware/qcom-caf/sm8250/media \
         frameworks/opt/telephony \
         packages/apps/AxionParts \
+        packages/modules/Nfc \
         axion_sdk \
         system/logging \
         vendor/xiaomi/miuicamera-cepheus; do
@@ -121,36 +125,67 @@ cepheus_apply_patches() {
         [ -e "${repo}/.git" ] || continue
         [ -d "${pdir}/${rel}" ] || continue
 
-        # Tree that HEAD + all patches should produce
-        rm -f "${tmp_index}"
-        GIT_INDEX_FILE="${tmp_index}" git -C "${repo}" read-tree HEAD || continue
-        tree=""
+        patches=()
         for f in "${pdir}/${rel}"/*.patch; do
-            [ -f "${f}" ] || continue
-            if ! GIT_INDEX_FILE="${tmp_index}" git -C "${repo}" apply --cached "${f}" 2>/dev/null; then
-                if git -C "${repo}" apply --reverse --check "${f}" >/dev/null 2>&1; then
-                    continue
-                fi
-                echo "cepheus: ${f##*/} does not apply to ${repo}" >&2
-                continue 2
+            [ -f "${f}" ] && patches+=("${f}")
+        done
+        n=${#patches[@]}
+        [ "${n}" -gt 0 ] || continue
+
+        # Snapshot current working tree (tracked edits + any untracked files referenced by patches)
+        rm -f "${tmp_base}"
+        GIT_INDEX_FILE="${tmp_base}" git -C "${repo}" read-tree HEAD || continue
+        GIT_INDEX_FILE="${tmp_base}" git -C "${repo}" add -u || continue
+        local path
+        while IFS= read -r path; do
+            if [ -n "${path}" ] && [ -e "${repo}/${path}" ]; then
+                GIT_INDEX_FILE="${tmp_base}" git -C "${repo}" add -f -- "${path}" 2>/dev/null || true
+            fi
+        done < <(for f in "${patches[@]}"; do git apply --numstat "${f}" 2>/dev/null | cut -f3; done | sort -u)
+
+        # Find highest k (0..n) such that patches[0..k-1] are already applied
+        # and patches[k..n-1] apply cleanly on top of the current working tree.
+        local split=-1
+        for ((k = n; k >= 0; k--)); do
+            ok=1
+            if [ "${k}" -gt 0 ]; then
+                cp -f "${tmp_base}" "${tmp_work}"
+                for ((j = k - 1; j >= 0; j--)); do
+                    if ! GIT_INDEX_FILE="${tmp_work}" git -C "${repo}" apply --cached --reverse "${patches[${j}]}" 2>/dev/null; then
+                        ok=0
+                        break
+                    fi
+                done
+            fi
+            if [ "${ok}" -eq 1 ] && [ "${k}" -lt "${n}" ]; then
+                cp -f "${tmp_base}" "${tmp_work}"
+                for ((i = k; i < n; i++)); do
+                    if ! GIT_INDEX_FILE="${tmp_work}" git -C "${repo}" apply --cached "${patches[${i}]}" 2>/dev/null; then
+                        ok=0
+                        break
+                    fi
+                done
+            fi
+            if [ "${ok}" -eq 1 ]; then
+                split="${k}"
+                break
             fi
         done
-        tree="$(GIT_INDEX_FILE="${tmp_index}" git -C "${repo}" write-tree)"
 
-        if git -C "${repo}" diff --quiet "${tree}" --; then
+        if [ "${split}" -eq "${n}" ]; then
             continue
         fi
-        if ! git -C "${repo}" diff --quiet HEAD --; then
-            echo "cepheus: ${repo} has local changes, not applying patches" >&2
+        if [ "${split}" -lt 0 ]; then
+            echo "cepheus: failed to apply patches to ${rel} (conflict or upstream changed)" >&2
             continue
         fi
-        for f in "${pdir}/${rel}"/*.patch; do
-            [ -f "${f}" ] || continue
-            git -C "${repo}" apply "${f}" || { rm -f "${tmp_index}"; return 1; }
+
+        for ((i = split; i < n; i++)); do
+            git -C "${repo}" apply "${patches[${i}]}" || { rm -f "${tmp_base}" "${tmp_work}"; return 1; }
         done
         echo "cepheus: applied patches to ${rel}"
     done
-    rm -f "${tmp_index}"
+    rm -f "${tmp_base}" "${tmp_work}"
 }
 
 cepheus_setup_llvm_clang
